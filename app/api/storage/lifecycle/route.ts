@@ -20,7 +20,7 @@
 
 import { NextRequest, NextResponse } from "next/server"
 import { createAdminClient } from "@/lib/supabase/admin"
-import { b2DeleteObject } from "@/lib/b2"
+import { b2DeleteObject, b2Head } from "@/lib/b2"
 import { getB2Capped } from "@/lib/storage-flag"
 import { checkStorageCronSecret, isStorageDeleteEnabled } from "@/lib/storage-cron-auth"
 import {
@@ -104,6 +104,21 @@ export async function POST(request: NextRequest) {
     applyDb: () => Promise<{ ok: boolean; error?: string }>,
     logRow: MoveLogRow,
   ): Promise<boolean> => {
+    // Dry-run: chỉ HEAD 2 kho để biết file nào đã có / sẽ chuyển — KHÔNG
+    // tải từ B2 (tải thật sẽ tốn trần 1 GB/ngày) và không đổi DB/log.
+    if (dryRun) {
+      const [zHead, bHead] = await Promise.all([zrokHead(key), b2Head(key)])
+      if (!bHead.exists) {
+        errors.push({ key, error: "Không còn trên B2." })
+        return true
+      }
+      if (zHead.exists && zHead.etag && bHead.etag && zHead.etag === bHead.etag) {
+        already++
+      } else {
+        wouldMove++
+      }
+      return true
+    }
     const res = await mirrorKeyToZrok(key, mime, limitBytes - bytesUsed)
     if (res.status === "budget") {
       budgetHit = true
@@ -121,10 +136,6 @@ export async function POST(request: NextRequest) {
     if (res.status === "mirrored") {
       moved++
       bytesUsed += res.bytes
-    }
-    if (dryRun) {
-      wouldMove++
-      return true
     }
     const applied = await applyDb()
     if (!applied.ok) {
