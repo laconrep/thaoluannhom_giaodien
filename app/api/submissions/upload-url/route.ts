@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server"
 import { validateStoragePath } from "@/lib/route-guards"
 import { checkApiRateLimit } from "@/lib/rate-limit"
 import { b2ObjectExists, isB2Configured, presignB2Upload } from "@/lib/b2"
+import { isZrokConfigured, presignZrokUpload } from "@/lib/zrok"
 
 const SUBMISSIONS_BUCKET = "submissions"
 
@@ -57,7 +58,17 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    return NextResponse.json({ ok: true, upload: { path, uploadUrl } })
+    // KHO LAI (07/12/2026): ký thêm PUT Zrok cùng key để client ghi song
+    // song lên kho phụ. Ký là HMAC offline nên không làm chậm route; client
+    // PUT Zrok ở nền (không chờ, lỗi thì job đêm bù sau) — B2 vẫn là
+    // đường chính, lỗi Zrok không chặn nộp bài. Chưa cấu hình Zrok thì
+    // thôi, route chạy như trước.
+    const zrokUploadUrl = isZrokConfigured() ? await presignZrokUpload(path) : null
+
+    return NextResponse.json({
+      ok: true,
+      upload: { path, uploadUrl, ...(zrokUploadUrl ? { zrokUploadUrl } : {}) },
+    })
   } catch (e: any) {
     console.error("[upload-url]", e)
     return NextResponse.json(

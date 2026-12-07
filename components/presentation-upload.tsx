@@ -59,6 +59,7 @@ function xhrPut(
 
 async function uploadToStorage(opts: {
   uploadUrl: string
+  zrokUploadUrl?: string
   file: File
   onProgress: (percent: number) => void
 }) {
@@ -71,6 +72,17 @@ async function uploadToStorage(opts: {
     { "Content-Type": powerpointContentType(opts.file.name, opts.file.type) },
     opts.onProgress,
   )
+  // KHO LAI (07/12/2026): ghi song song lên Zrok ở NỀN — không await,
+  // không chặn upload; lỗi thì job đồng bộ đêm bù sau.
+  if (opts.zrokUploadUrl) {
+    fetch(opts.zrokUploadUrl, {
+      method: "PUT",
+      headers: {
+        "Content-Type": powerpointContentType(opts.file.name, opts.file.type),
+      },
+      body: opts.file,
+    }).catch(() => {})
+  }
 }
 
 function UploadProgressRing({ percent }: { percent: number }) {
@@ -176,6 +188,7 @@ export function PresentationUpload({
 
       await uploadToStorage({
         uploadUrl: data.upload.uploadUrl,
+        zrokUploadUrl: data.upload.zrokUploadUrl as string | undefined,
         file,
         onProgress: setProgress,
       })

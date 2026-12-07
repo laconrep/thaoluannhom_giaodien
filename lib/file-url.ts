@@ -55,3 +55,37 @@ export function parseB2Url(url: string | undefined | null): { path: string } | n
 export function isB2Url(url: string | undefined | null): boolean {
   return parseB2Url(url) !== null
 }
+
+// URL công khai Zrok (kho phụ) do app tạo ra:
+//   https://<share>.shares.zrok.io/<bucket>/<key>
+// Nhận diện bằng hậu tố host — không cần biết tên bucket hay endpoint cụ
+// thể ở phía client (URL công khai không hết hạn, gặp là dùng nguyên,
+// không ký lại). Đoạn đầu của path là tên bucket (path-style) → bỏ đi.
+export function parseZrokUrl(url: string | undefined | null): { bucket: string; path: string } | null {
+  if (!url) return null
+  let u: URL
+  try {
+    u = new URL(url)
+  } catch {
+    return null
+  }
+  if (u.hostname !== "thaoluannhom-s3.shares.zrok.io" && !u.hostname.endsWith(".shares.zrok.io")) {
+    return null
+  }
+  const segments = u.pathname
+    .split("/")
+    .filter(Boolean)
+    .map((s) => {
+      try {
+        return decodeURIComponent(s)
+      } catch {
+        return s
+      }
+    })
+  if (segments.length < 2) return null
+  return { bucket: segments[0], path: segments.slice(1).join("/") }
+}
+
+export function isZrokUrl(url: string | undefined | null): boolean {
+  return parseZrokUrl(url) !== null
+}

@@ -4,6 +4,8 @@ import { createAdminClient } from "@/lib/supabase/admin"
 import { validateStoragePath } from "@/lib/route-guards"
 import { checkApiRateLimit } from "@/lib/rate-limit"
 import { isB2Configured, presignB2Download, B2_VIEW_EXPIRES_SECONDS } from "@/lib/b2"
+import { isZrokConfigured, zrokPublicUrl } from "@/lib/zrok"
+import { isZrokForced, shouldUseZrok } from "@/lib/storage-flag"
 
 const SUBMISSIONS_BUCKET = "submissions"
 // Bucket logic được phép ký URL qua API này (allowlist — không ký bừa bucket
@@ -24,6 +26,8 @@ export async function POST(request: NextRequest) {
     const body = (await request.json().catch(() => ({}))) as {
       path?: string
       bucket?: string
+      /** Client xin thẳng bản Zrok (retry khi ảnh B2 lỗi tải). */
+      forceZrok?: boolean
     }
     const path = typeof body.path === "string" && body.path ? body.path : ""
 
@@ -47,42 +51,48 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: pathError }, { status: 403 })
     }
 
-    // CẦU NỐI TẠM NGÀY 25/10/2026: B2 đã vượt mức tải miễn phí trong ngày
-    // (mọi GET đều 403 "download bandwidth or transaction cap exceeded")
-    // nên app không xem được ảnh cũ và không trình chiếu được PPT trong
-    // ngày — trong khi kho Supabase cũ vẫn còn đủ file và vẫn tải được
-    // (chưa bị siết, hạn siết là 15/11/2026). Vì vậy route ký ưu tiên
-    // Supabase trước; file nào không còn trên Supabase (chỉ mới tải lên
-    // B2 sau đợt chuyển kho) thì rơi về ký B2 như cũ. Khi B2 được nâng
-    // mức hoặc code tái dùng link ký xong thì đảo lại thứ tự này.
+    // KHO LAI (07/12/2026): thứ tự ký là Zrok (khi B2 chạm trần / ép test
+    // / client xin thẳng) → B2 → Supabase (cuối, gần như không còn file).
+    // Trước đây Supabase đứng đầu nhưng bucket Supabase giờ gần như trống,
+    // mỗi lượt xem tốn 1 lần gọi lỗi. URL Zrok là công khai, không hết hạn.
     const admin = createAdminClient()
-    if (admin) {
-      const { data, error } = await admin.storage
-        .from(bucket)
-        .createSignedUrl(path, 60 * 60 * 24 * 7)
-      if (!error && data?.signedUrl) {
-        return NextResponse.json({ ok: true, signedUrl: data.signedUrl })
-      }
-      // File không còn trên Supabase → rơi xuống ký B2 bên dưới.
-      console.warn("[signed-url] supabase sign failed, fallback b2:", error?.message)
+    const useZrok =
+      body.forceZrok === true || isZrokForced() || (await shouldUseZrok(admin))
+    if (useZrok && isZrokConfigured()) {
+      return NextResponse.json({ ok: true, signedUrl: zrokPublicUrl(path), storage: "zrok" })
+    }
+    if (useZrok && !isZrokConfigured()) {
+      console.warn("[signed-url] zrok requested but not configured, fallback b2")
     }
 
     // Ký B2 (từ 24/10/2026): GET 7 ngày, khớp hạn signed URL cũ.
     // URL Supabase cũ trong DB tự chữa được: client tách path từ URL cũ rồi
     // gọi route này, nhận về URL B2 cho cùng object key.
-    if (!isB2Configured()) {
-      return NextResponse.json({ error: "Kho lưu trữ chưa được cấu hình." }, { status: 500 })
-    }
-    const signedUrl = await presignB2Download(path, B2_VIEW_EXPIRES_SECONDS)
-    if (!signedUrl) {
+    if (isB2Configured()) {
+      const signedUrl = await presignB2Download(path, B2_VIEW_EXPIRES_SECONDS)
+      if (signedUrl) {
+        return NextResponse.json({ ok: true, signedUrl, storage: "b2" })
+      }
       console.error("[signed-url] b2 presign failed")
-      return NextResponse.json(
-        { error: "Không tạo được link tệp." },
-        { status: 502 },
-      )
     }
 
-    return NextResponse.json({ ok: true, signedUrl })
+    // Cầu nối Supabase để cuối: file nào không còn trên B2 (vd file thời
+    // Supabase chưa dời) thì thử ký Supabase. Bucket Supabase gần như
+    // trống nên nhánh này hiếm khi chạy.
+    if (admin) {
+      const { data, error } = await admin.storage
+        .from(bucket)
+        .createSignedUrl(path, 60 * 60 * 24 * 7)
+      if (!error && data?.signedUrl) {
+        return NextResponse.json({ ok: true, signedUrl: data.signedUrl, storage: "supabase" })
+      }
+      console.warn("[signed-url] supabase sign failed:", error?.message)
+    }
+
+    return NextResponse.json(
+      { error: "Không tạo được link tệp." },
+      { status: 502 },
+    )
   } catch (e: any) {
     console.error("[signed-url]", e)
     return NextResponse.json(

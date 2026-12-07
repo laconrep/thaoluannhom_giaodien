@@ -4,6 +4,9 @@ import { gradeSubmissionWithMuse } from "@/lib/ai/muse-grade"
 import { formatRubricForPrompt } from "@/lib/ai/rubric-format"
 import { getFiles } from "@/lib/submission-files"
 import { b2KeyFromUrl, isB2Configured, presignB2Download, B2_GRADE_EXPIRES_SECONDS } from "@/lib/b2"
+import { isZrokConfigured, zrokPublicUrl } from "@/lib/zrok"
+import { isZrokUrl } from "@/lib/file-url"
+import { isZrokForced, shouldUseZrok } from "@/lib/storage-flag"
 import type { SubmissionFile, SubmissionRow } from "@/lib/types"
 
 const MAX_SWEEPS = 6
@@ -23,18 +26,33 @@ function storagePathFromUrl(url: string): string | null {
   }
 }
 
-async function refreshFileUrls(files: SubmissionFile[]): Promise<SubmissionFile[]> {
+async function refreshFileUrls(files: SubmissionFile[], admin: AdminClient): Promise<SubmissionFile[]> {
   // Chuyển sang B2 (24/10/2026): ký lại URL tải cho grader qua B2.
   // - URL Supabase cũ trong DB: tách path kiểu cũ → ký B2 cho cùng key.
   // - URL B2 đã ký: tách key → ký lại (URL B2 cũng hết hạn sau 7 ngày).
   // - URL khác (Canva, ảnh remote): giữ nguyên như trước.
   // B2 chưa cấu hình → giữ nguyên URL gốc (grader tải link cũ nếu còn hạn).
-  if (!isB2Configured()) return files
+  //
+  // KHO LAI (07/12/2026):
+  // - URL Zrok trong DB (file đã chuyển hẳn): dùng nguyên, không ký lại
+  //   (URL công khai không hết hạn).
+  // - Cờ b2_capped bật (hoặc ép FORCE_STORAGE=zrok): ký URL Zrok thay B2
+  //   để grader không gặp 403 trần tải (đúng vụ 26/11).
+  const useZrok = isZrokForced() || (await shouldUseZrok(admin))
+  if (!isB2Configured() && !(useZrok && isZrokConfigured())) return files
   const next: SubmissionFile[] = []
   for (const file of files) {
+    if (isZrokUrl(file.url)) {
+      next.push(file)
+      continue
+    }
     const path = storagePathFromUrl(file.url) ?? b2KeyFromUrl(file.url)
     if (!path) {
       next.push(file)
+      continue
+    }
+    if (useZrok && isZrokConfigured()) {
+      next.push({ ...file, url: zrokPublicUrl(path) })
       continue
     }
     const signedUrl = await presignB2Download(path, B2_GRADE_EXPIRES_SECONDS)
@@ -93,7 +111,7 @@ async function gradeOneRow(
   }
 
   try {
-    const files = await refreshFileUrls(getFiles(sub as SubmissionRow))
+    const files = await refreshFileUrls(getFiles(sub as SubmissionRow), supabase)
     const maxScore = Number(session.ai_max_score ?? 10)
     const out =
       keys.provider === "muse"

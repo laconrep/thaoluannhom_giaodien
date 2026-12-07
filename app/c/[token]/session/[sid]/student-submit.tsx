@@ -442,6 +442,19 @@ export function StudentSubmit({
       if (!putRes.ok) {
         throw new Error(`Không tải được tệp ${s.file.name}. Vui lòng thử lại.`)
       }
+      // KHO LAI (07/12/2026): ghi song song lên Zrok ở NỀN — không await,
+      // không chặn nộp bài; lỗi thì job đồng bộ đêm bù sau. Body File/Blob
+      // đọc lại được nên dùng chung s.file với PUT B2 ở trên vẫn an toàn.
+      const zrokUploadUrl = urlBody.upload?.zrokUploadUrl as string | undefined
+      if (zrokUploadUrl) {
+        fetch(zrokUploadUrl, {
+          method: "PUT",
+          headers: {
+            "Content-Type": s.file.type || "application/octet-stream",
+          },
+          body: s.file,
+        }).catch(() => {})
+      }
       const signedRes = await fetch("/api/submissions/signed-url", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

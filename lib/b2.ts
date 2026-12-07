@@ -11,7 +11,13 @@
 //   B2_ENDPOINT, B2_REGION, B2_BUCKET, B2_KEY_ID, B2_APPLICATION_KEY
 // Bucket B2 để PRIVATE — mọi lượt đọc/ghi đều qua presigned URL có hạn.
 
-import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3"
+import {
+  DeleteObjectCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from "@aws-sdk/client-s3"
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner"
 
 /** 7 ngày — khớp hạn signed URL Supabase cũ mà DB đang lưu. */
@@ -85,6 +91,79 @@ export async function presignB2Download(key: string, expiresIn: number): Promise
   } catch (e) {
     console.error("[b2] presign download failed", e)
     return null
+  }
+}
+
+export type B2Head = {
+  exists: boolean
+  contentLength?: number
+  etag?: string
+}
+
+/**
+ * HEAD 1 object trên B2 — lấy dung lượng + ETag (job đồng bộ/vòng đời
+ * dùng để tính ngân sách và so khớp bản mirror mà không cần tải).
+ * Trả exists=false khi object không có HOẶC probe lỗi (kể cả khi B2
+ * chạm trần — HeadObject lúc đó cũng 403; caller phân biệt bằng mã lỗi).
+ */
+export async function b2Head(key: string): Promise<B2Head> {
+  const client = b2Client()
+  if (!client) return { exists: false }
+  try {
+    const out = await client.send(new HeadObjectCommand({ Bucket: b2Bucket(), Key: key }))
+    return {
+      exists: true,
+      contentLength: out.ContentLength,
+      etag: out.ETag?.replace(/"/g, ""),
+    }
+  } catch {
+    return { exists: false }
+  }
+}
+
+/** HEAD kèm lỗi gốc — probe chạm trần cần đọc mã/thông điệp lỗi (403 cap). */
+export async function b2HeadOrThrow(key: string): Promise<B2Head> {
+  const client = b2Client()
+  if (!client) throw new Error("B2 chưa cấu hình.")
+  const out = await client.send(new HeadObjectCommand({ Bucket: b2Bucket(), Key: key }))
+  return {
+    exists: true,
+    contentLength: out.ContentLength,
+    etag: out.ETag?.replace(/"/g, ""),
+  }
+}
+
+/** Tải toàn bộ object về server (job đồng bộ/vòng đời) — trả Buffer. */
+export async function b2GetObject(key: string): Promise<Buffer | null> {
+  const client = b2Client()
+  if (!client) return null
+  try {
+    const out = await client.send(new GetObjectCommand({ Bucket: b2Bucket(), Key: key }))
+    if (!out.Body) return null
+    const chunks: Uint8Array[] = []
+    for await (const chunk of out.Body as AsyncIterable<Uint8Array>) {
+      chunks.push(chunk)
+    }
+    return Buffer.concat(chunks)
+  } catch (e) {
+    console.error("[b2] get object failed", key, e)
+    return null
+  }
+}
+
+/**
+ * Xóa object trên B2 — CHỈ job vòng đời gọi, sau 7 ngày ân hạn và chỉ khi
+ * env STORAGE_DELETE_ENABLED=true (mặc định tắt, xem lib/storage-cron-auth).
+ */
+export async function b2DeleteObject(key: string): Promise<boolean> {
+  const client = b2Client()
+  if (!client) return false
+  try {
+    await client.send(new DeleteObjectCommand({ Bucket: b2Bucket(), Key: key }))
+    return true
+  } catch (e) {
+    console.error("[b2] delete object failed", key, e)
+    return false
   }
 }
 

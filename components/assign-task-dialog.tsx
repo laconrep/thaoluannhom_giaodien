@@ -58,6 +58,18 @@ async function uploadPromptFile(sessionId: string, file: File): Promise<Submissi
     body: file,
   })
   if (!putRes.ok) throw new Error(`Không tải được tệp ${file.name}. Vui lòng thử lại.`)
+  // KHO LAI (07/12/2026): ghi song song lên Zrok ở NỀN — không await,
+  // không chặn nộp bài; lỗi thì job đồng bộ đêm bù sau.
+  const zrokUploadUrl = urlBody.upload?.zrokUploadUrl as string | undefined
+  if (zrokUploadUrl) {
+    fetch(zrokUploadUrl, {
+      method: "PUT",
+      headers: {
+        "Content-Type": file.type || "application/octet-stream",
+      },
+      body: file,
+    }).catch(() => {})
+  }
   const signedRes = await fetch("/api/submissions/signed-url", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

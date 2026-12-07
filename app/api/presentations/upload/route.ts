@@ -6,6 +6,7 @@ import {
   powerpointContentType,
 } from "@/lib/storage-upload"
 import { isB2Configured, presignB2Upload } from "@/lib/b2"
+import { isZrokConfigured, presignZrokUpload } from "@/lib/zrok"
 
 function getEstimatedSlideCount(fileSize: number): number {
   return Math.max(1, Math.min(100, Math.floor(fileSize / 50000)))
@@ -113,6 +114,10 @@ export async function POST(request: NextRequest) {
         { status: 502 },
       )
     }
+    // KHO LAI (07/12/2026): ký thêm PUT Zrok cùng key để client ghi song
+    // song lên kho phụ (nền, không chờ, lỗi không chặn upload — xem
+    // components/presentation-upload.tsx). Chưa cấu hình Zrok thì thôi.
+    const zrokUploadUrl = isZrokConfigured() ? await presignZrokUpload(storagePath) : null
     const { data: presentation, error: presentationError } = await supabase
       .from("presentations")
       .insert(insertPayload)
@@ -131,6 +136,7 @@ export async function POST(request: NextRequest) {
       upload: {
         path: storagePath,
         uploadUrl,
+        ...(zrokUploadUrl ? { zrokUploadUrl } : {}),
         contentType,
       },
       presentation: {
