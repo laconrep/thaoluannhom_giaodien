@@ -104,7 +104,7 @@ export async function POST(request: NextRequest) {
       b2_capped: before === true,
       changed: false,
       probe: "unknown",
-      detail: String((e as { message?: unknown })?.message ?? e),
+      detail: `${status ?? "?"} ${(e as { name?: unknown })?.name ?? ""} ${String((e as { message?: unknown })?.message ?? e)}`.trim(),
     })
   }
 }
