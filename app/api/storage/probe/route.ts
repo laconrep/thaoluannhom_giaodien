@@ -45,7 +45,7 @@ async function probeKey(): Promise<string> {
       const { data } = await admin
         .from("submissions")
         .select("files")
-        .order("created_at", { ascending: false })
+        .order("submitted_at", { ascending: false })
         .limit(5)
       const files = (data ?? []).flatMap((r) => (Array.isArray((r as any).files) ? (r as any).files : []))
       for (const f of files) {
