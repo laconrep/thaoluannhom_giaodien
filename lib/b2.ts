@@ -133,6 +133,27 @@ export async function b2HeadOrThrow(key: string): Promise<B2Head> {
   }
 }
 
+/**
+ * Probe chạm trần bằng GET Range 1 byte thay HeadObject: B2 chạm trần thì
+ * HEAD trả 403 không body (SDK báo "UnknownError", không phân biệt được
+ * với sai key), còn GET trả XML "download bandwidth or transaction
+ * (Class B) cap exceeded" — đọc được để kết luận. Kiểm chứng 10/12/2026
+ * đúng ngày B2 chạm trần thật. Tốn 1 byte trần tải mỗi lần probe.
+ */
+export async function b2ProbeGetRange(key: string): Promise<void> {
+  const client = b2Client()
+  if (!client) throw new Error("B2 chưa cấu hình.")
+  const out = await client.send(
+    new GetObjectCommand({ Bucket: b2Bucket(), Key: key, Range: "bytes=0-0" }),
+  )
+  // Đọc hết body 1 byte để đóng kết nối sạch.
+  if (out.Body) {
+    for await (const _chunk of out.Body as AsyncIterable<Uint8Array>) {
+      // bỏ qua
+    }
+  }
+}
+
 /** Tải toàn bộ object về server (job đồng bộ/vòng đời) — trả Buffer. */
 export async function b2GetObject(key: string): Promise<Buffer | null> {
   const client = b2Client()

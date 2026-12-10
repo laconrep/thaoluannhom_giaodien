@@ -14,7 +14,7 @@
 
 import { NextRequest, NextResponse } from "next/server"
 import { createAdminClient } from "@/lib/supabase/admin"
-import { b2HeadOrThrow, b2KeyFromUrl, isB2Configured } from "@/lib/b2"
+import { b2KeyFromUrl, b2ProbeGetRange, isB2Configured } from "@/lib/b2"
 import { parseSignUrl } from "@/lib/file-url"
 import { getB2Capped, isZrokForced, setB2Capped } from "@/lib/storage-flag"
 import { checkStorageCronSecret } from "@/lib/storage-cron-auth"
@@ -79,9 +79,11 @@ export async function POST(request: NextRequest) {
   const before = await getB2Capped(admin)
   const key = await probeKey()
   try {
-    // HeadObject thành công (200) hoặc 404 (key ảo không có) đều nghĩa là
-    // B2 vẫn nhận request → chưa chạm trần.
-    await b2HeadOrThrow(key)
+    // GET Range 1 byte thành công (206) hoặc 404 (key ảo không có) đều
+    // nghĩa là B2 vẫn nhận request → chưa chạm trần. Không dùng
+    // HeadObject: chạm trần HEAD trả 403 không body, không đọc được lý do
+    // (kiểm chứng 10/12/2026).
+    await b2ProbeGetRange(key)
     if (before !== false) await setB2Capped(admin, false)
     return NextResponse.json({ ok: true, b2_capped: false, changed: before !== false, probe: "ok" })
   } catch (e: unknown) {
