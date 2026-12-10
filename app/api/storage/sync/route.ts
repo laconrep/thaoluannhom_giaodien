@@ -58,17 +58,23 @@ export async function POST(request: NextRequest) {
   let budgetHit = false
   const errors: { key: string; error: string }[] = []
 
+  // Quét tối đa 400 key/lần; file missing trên B2 (file cũ thời Supabase,
+  // ~309 file) KHÔNG tính vào mẻ 30 — nếu tính, backfill kẹt mãi ở vùng
+  // file cũ và không bao giờ tới file B2 thật.
+  let scanned = 0
   for (const ref of refs) {
-    if (checked >= batchSize) break
-    checked++
+    if (checked >= batchSize || scanned >= 400) break
+    scanned++
     if (dryRun) {
       // Dry-run vẫn HEAD Zrok để biết file nào đã có / chưa có.
+      checked++
       const head = await zrokHead(ref.key)
       if (head.exists) already++
       else wouldSync++
       continue
     }
     const res = await mirrorKeyToZrok(ref.key, ref.mime, limitBytes - bytesUsed)
+    if (res.status !== "missing_b2") checked++
     if (res.status === "already") {
       already++
     } else if (res.status === "mirrored") {
